@@ -3446,11 +3446,49 @@
       }
     },
     "3.14.11": {
+      "darwin-amd64": {
+        "url": "https://builds.dtvem.io/python/3.14.11/darwin-amd64.tar.gz",
+        "sha256": "d007d7331262f9a4468962e01da7478301f5773a3767bbaf668416c8a64af872",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "darwin-arm64": {
+        "url": "https://builds.dtvem.io/python/3.14.11/darwin-arm64.tar.gz",
+        "sha256": "50fced646466a1baa83f67f5d8f602d85b05acf5233b439e44e96cdfdd5aeb07",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "linux-amd64": {
+        "url": "https://builds.dtvem.io/python/3.14.11/linux-amd64.tar.gz",
+        "sha256": "042d35ca441d37afc253fd45f4fd73304b76f37f7d94029d6d40811ba0fee144",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "linux-arm64": {
+        "url": "https://builds.dtvem.io/python/3.14.11/linux-arm64.tar.gz",
+        "sha256": "93cecc99506d9eea155aa4aa9e960209d5e68166ee5b39a128a4739514b5c7a1",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "windows-386": {
+        "url": "https://builds.dtvem.io/python/3.14.11/windows-386.tar.gz",
+        "sha256": "eeda6852f0939b8215d37b5478273c72f4d15b95229403b1d3485d93e1a06ed0",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
       "windows-amd64": {
-        "url": "https://builds.dtvem.io/python/3.14.11/python.org/windows-amd64.tar.gz",
-        "sha256": "a5472f6785b19e2f5abb5d070dc0faf27986270c310ce7c87164f612da5c8d54",
-        "sha256_source": "dtvem",
-        "build": "python.org"
+        "url": "https://builds.dtvem.io/python/3.14.11/windows-amd64.tar.gz",
+        "sha256": "4e132ba11ce0c74f79a6863a4d865c79ef17a4a8b5379b1732869af916b5ce49",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone",
+        "alternates": [
+          {
+            "url": "https://builds.dtvem.io/python/3.14.11/python.org/windows-amd64.tar.gz",
+            "sha256": "a5472f6785b19e2f5abb5d070dc0faf27986270c310ce7c87164f612da5c8d54",
+            "sha256_source": "dtvem",
+            "build": "python.org"
+          }
+        ]
       },
       "windows-arm64": {
         "url": "https://builds.dtvem.io/python/3.14.11/python.org/windows-arm64.tar.gz",
@@ -4040,11 +4078,49 @@
       }
     },
     "3.15.3": {
+      "darwin-amd64": {
+        "url": "https://builds.dtvem.io/python/3.15.3/darwin-amd64.tar.gz",
+        "sha256": "b49a2080582b756e3c41b69ecf28e0e6557a18ad497776acd8e3a835f47cc5b7",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "darwin-arm64": {
+        "url": "https://builds.dtvem.io/python/3.15.3/darwin-arm64.tar.gz",
+        "sha256": "365431f5a39241af15a13ab30ef4e5a1a0c2c24d1410acb9f9ad5379a4b07a47",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "linux-amd64": {
+        "url": "https://builds.dtvem.io/python/3.15.3/linux-amd64.tar.gz",
+        "sha256": "aa9a9d591b566a524547a894752c152762b2d91dc02a3e0096a5d1fd9efa69d6",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "linux-arm64": {
+        "url": "https://builds.dtvem.io/python/3.15.3/linux-arm64.tar.gz",
+        "sha256": "c35f99d7b67efd4d1c76d610f0d72752bcd42d6f00bf59d141b3118e0dc270f7",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
+      "windows-386": {
+        "url": "https://builds.dtvem.io/python/3.15.3/windows-386.tar.gz",
+        "sha256": "76e411aa53888080183c2a977184fa134d243914433977f0b431c4eef1d04132",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone"
+      },
       "windows-amd64": {
-        "url": "https://builds.dtvem.io/python/3.15.3/python.org/windows-amd64.tar.gz",
-        "sha256": "17bdad6cf1e61eea099cef7af67a1fcbbd6813cf2d83e51ed7cef7d2b7478116",
-        "sha256_source": "dtvem",
-        "build": "python.org"
+        "url": "https://builds.dtvem.io/python/3.15.3/windows-amd64.tar.gz",
+        "sha256": "e8f5df071e63c46e336dc5f839348b3e8c59c2f1b995574d197660b18d85849b",
+        "sha256_source": "upstream",
+        "build": "python-build-standalone",
+        "alternates": [
+          {
+            "url": "https://builds.dtvem.io/python/3.15.3/python.org/windows-amd64.tar.gz",
+            "sha256": "17bdad6cf1e61eea099cef7af67a1fcbbd6813cf2d83e51ed7cef7d2b7478116",
+            "sha256_source": "dtvem",
+            "build": "python.org"
+          }
+        ]
       },
       "windows-arm64": {
         "url": "https://builds.dtvem.io/python/3.15.3/python.org/windows-arm64.tar.gz",
