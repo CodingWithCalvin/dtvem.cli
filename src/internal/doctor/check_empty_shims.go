@@ -35,6 +35,21 @@ type rehasher interface {
 	Rehash() (*shim.RehashResult, error)
 }
 
+// runRehash runs m.Rehash for a doctor fix. A shim the rehash could not
+// write fails the fix: Rehash reports it rather than erroring, so reshim
+// can create the rest, but a fix that left a shim missing or out of date
+// has not done what it says.
+func runRehash(m rehasher) error {
+	result, err := m.Rehash()
+	if err != nil {
+		return fmt.Errorf("reshim failed: %w", err)
+	}
+	if err := result.CreateError(); err != nil {
+		return fmt.Errorf("reshim could not create every shim: %w", err)
+	}
+	return nil
+}
+
 func newEmptyShimsCheck() *emptyShimsCheck {
 	return &emptyShimsCheck{
 		versionsDir: func() string { return config.DefaultPaths().Versions },
@@ -96,10 +111,7 @@ func (c emptyShimsCheck) Run() Finding {
 			if err != nil {
 				return fmt.Errorf("could not create shim manager: %w", err)
 			}
-			if _, err := m.Rehash(); err != nil {
-				return fmt.Errorf("reshim failed: %w", err)
-			}
-			return nil
+			return runRehash(m)
 		},
 	}
 }

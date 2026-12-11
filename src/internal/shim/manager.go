@@ -2,6 +2,7 @@
 package shim
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -192,24 +193,40 @@ func (m *Manager) ListShims() ([]string, error) {
 
 // RehashResult contains the results of a reshim operation
 type RehashResult struct {
-	// ShimsByRuntime maps runtime names to their shim names
+	// ShimsByRuntime maps runtime names to the names of the shims created
+	// for them, sorted alphabetically. A shim in CreateFailures is not
+	// listed.
 	ShimsByRuntime map[string][]string
 	// TotalShims is the total number of shims created
 	TotalShims int
+	// CreateFailures lists the shims that could not be written, sorted by
+	// name. These are reported rather than fatal — see RehashWithCallback.
+	CreateFailures []ShimFailure
 	// RemovedShims lists the orphan shim files deleted during the rehash,
 	// sorted alphabetically. An orphan is a shim binary in shims/ whose
 	// name no installed runtime version provides any more.
 	RemovedShims []string
 	// PruneFailures lists orphan shims that could not be deleted. These
 	// are reported rather than fatal — see pruneOrphanShims.
-	PruneFailures []PruneFailure
+	PruneFailures []ShimFailure
 }
 
-// PruneFailure records an orphan shim file that could not be deleted.
-type PruneFailure struct {
+// CreateError returns an error that joins the error of every shim in
+// CreateFailures, or nil when every shim was created. It is for callers
+// that report a rehash as a single outcome.
+func (r *RehashResult) CreateError() error {
+	errs := make([]error, 0, len(r.CreateFailures))
+	for _, failure := range r.CreateFailures {
+		errs = append(errs, failure.Err)
+	}
+	return errors.Join(errs...)
+}
+
+// ShimFailure records a shim file that could not be created or deleted.
+type ShimFailure struct {
 	// Name is the bare shim name (no .exe / .cmd suffix).
 	Name string
-	// Err is the error returned by the removal attempt.
+	// Err is the error returned by the attempt.
 	Err error
 }
 
@@ -239,8 +256,6 @@ func (m *Manager) RehashWithCallback(callback RehashCallback) (*RehashResult, er
 
 	// Collect shim-to-runtime mappings (shim name -> runtime name)
 	shimMap := make(ShimMap)
-	// Also track shims by runtime for reporting
-	shimsByRuntime := make(map[string][]string)
 
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -287,7 +302,6 @@ func (m *Manager) RehashWithCallback(callback RehashCallback) (*RehashResult, er
 			entry.Runtime = runtimeName
 			entry.Versions = appendUnique(entry.Versions, version)
 			shimMap[shimName] = entry
-			shimsByRuntime[runtimeName] = appendUnique(shimsByRuntime[runtimeName], shimName)
 		}
 
 		for _, versionEntry := range versionEntries {
@@ -316,17 +330,16 @@ func (m *Manager) RehashWithCallback(callback RehashCallback) (*RehashResult, er
 		return nil, fmt.Errorf("no runtimes installed - nothing to reshim")
 	}
 
-	// Save the shim map cache
+	// Save the shim map cache. It lists every shim the scan found, even
+	// one that fails to be written below: the cache records which runtime
+	// owns each name, and a shim that could not be replaced usually still
+	// exists on disk. One that does not exist shows up as drift in
+	// doctor's shim-map check, which points at reshim again.
 	if err := SaveShimMap(shimMap); err != nil {
 		return nil, fmt.Errorf("failed to save shim map cache: %w", err)
 	}
 
-	// Create all shims
-	for shimName := range shimMap {
-		if err := m.CreateShim(shimName); err != nil {
-			return nil, err
-		}
-	}
+	shimsByRuntime, createFailures := m.createMappedShims(shimMap)
 
 	// Delete shim files the scan above did not produce. This is only
 	// reached when the scan found at least one executable: the
@@ -337,10 +350,40 @@ func (m *Manager) RehashWithCallback(callback RehashCallback) (*RehashResult, er
 
 	return &RehashResult{
 		ShimsByRuntime: shimsByRuntime,
-		TotalShims:     len(shimMap),
+		TotalShims:     len(shimMap) - len(createFailures),
+		CreateFailures: createFailures,
 		RemovedShims:   removed,
 		PruneFailures:  pruneFailures,
 	}, nil
+}
+
+// createMappedShims writes a shim file for every name in shimMap and
+// returns the names created, grouped by the runtime that owns them, along
+// with the shims that could not be written.
+//
+// Each shim is created on its own. A failure is collected and the rest
+// still get created: on Windows a shim that is running cannot be
+// replaced, and stopping at the first one used to leave every shim after
+// it uncreated, for any runtime. Names are created in sorted order so the
+// outcome does not depend on map iteration order.
+func (m *Manager) createMappedShims(shimMap ShimMap) (byRuntime map[string][]string, failures []ShimFailure) {
+	names := make([]string, 0, len(shimMap))
+	for name := range shimMap {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	byRuntime = make(map[string][]string)
+	for _, name := range names {
+		if err := m.CreateShim(name); err != nil {
+			failures = append(failures, ShimFailure{Name: name, Err: err})
+			continue
+		}
+		runtimeName := shimMap[name].Runtime
+		byRuntime[runtimeName] = append(byRuntime[runtimeName], name)
+	}
+
+	return byRuntime, failures
 }
 
 // protectedShimNames are files that can legitimately live in the shims
@@ -371,7 +414,7 @@ var protectedShimNames = map[string]bool{
 // failing an entire reshim over one locked file would be a worse outcome
 // than reporting it; doctor's shim-map check re-reports whatever drift
 // remains.
-func (m *Manager) pruneOrphanShims(keep ShimMap) (removed []string, failures []PruneFailure) {
+func (m *Manager) pruneOrphanShims(keep ShimMap) (removed []string, failures []ShimFailure) {
 	existing, err := m.ListShims()
 	if err != nil {
 		// The shims directory is unreadable. Rehash has already
@@ -401,7 +444,7 @@ func (m *Manager) pruneOrphanShims(keep ShimMap) (removed []string, failures []P
 		}
 
 		if err := m.RemoveShim(name); err != nil {
-			failures = append(failures, PruneFailure{Name: name, Err: err})
+			failures = append(failures, ShimFailure{Name: name, Err: err})
 			continue
 		}
 		removed = append(removed, name)

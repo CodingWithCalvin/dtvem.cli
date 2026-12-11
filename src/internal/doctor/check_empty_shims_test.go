@@ -15,6 +15,9 @@ import (
 type fakeRehasher struct {
 	called bool
 	err    error
+	// createFailures is returned in the result, for a rehash that
+	// succeeds overall but could not write some shims.
+	createFailures []shim.ShimFailure
 }
 
 func (f *fakeRehasher) Rehash() (*shim.RehashResult, error) {
@@ -22,7 +25,7 @@ func (f *fakeRehasher) Rehash() (*shim.RehashResult, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &shim.RehashResult{TotalShims: 1}, nil
+	return &shim.RehashResult{TotalShims: 1, CreateFailures: f.createFailures}, nil
 }
 
 // emptyShimsLayout produces a fresh versions/shims directory pair
@@ -129,6 +132,23 @@ func TestEmptyShimsCheck_FixPropagatesRehashError(t *testing.T) {
 	err := got.Fix()
 	if err == nil {
 		t.Fatal("expected Fix to return an error")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Errorf("Fix error: got %v, want chain containing %v", err, wantErr)
+	}
+}
+
+// TestEmptyShimsCheck_FixReportsShimCreateFailures covers #310: Rehash
+// no longer errors over a shim it could not write, so the fix has to look
+// at the result's failures or it would report success with shims missing.
+func TestEmptyShimsCheck_FixReportsShimCreateFailures(t *testing.T) {
+	versions, shims := emptyShimsLayout(t, 1, 1, 0)
+	wantErr := errors.New("file in use")
+	rh := &fakeRehasher{createFailures: []shim.ShimFailure{{Name: "python", Err: wantErr}}}
+	got := newEmptyShimsCheckFor(versions, shims, rh).Run()
+	err := got.Fix()
+	if err == nil {
+		t.Fatal("expected Fix to return an error when a shim could not be created")
 	}
 	if !errors.Is(err, wantErr) {
 		t.Errorf("Fix error: got %v, want chain containing %v", err, wantErr)

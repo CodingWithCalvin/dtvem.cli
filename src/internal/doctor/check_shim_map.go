@@ -108,8 +108,8 @@ func (c shimMapCheck) Run() Finding {
 			if err != nil {
 				return fmt.Errorf("could not create shim manager: %w", err)
 			}
-			if _, err := m.Rehash(); err != nil {
-				return fmt.Errorf("reshim failed: %w", err)
+			if err := runRehash(m); err != nil {
+				return err
 			}
 
 			// Rehash rebuilds the cache from the installed runtimes
