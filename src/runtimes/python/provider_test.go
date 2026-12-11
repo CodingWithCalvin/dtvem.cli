@@ -9,6 +9,15 @@ import (
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/testutil"
 )
 
+// TestMain keeps these tests away from the developer's own dtvem install.
+//
+// It lives here rather than in a file of its own, as in the other packages:
+// one more file in this package makes goconst (golangci-lint v2.6.2) report
+// the "python" and "pip" literals in provider.go.
+func TestMain(m *testing.M) {
+	os.Exit(testutil.RunIsolated(m))
+}
+
 // TestPythonProviderContract runs the generic provider test harness
 // This ensures the Python provider correctly implements the Provider interface
 func TestPythonProviderContract(t *testing.T) {
