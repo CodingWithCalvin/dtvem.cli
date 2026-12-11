@@ -152,6 +152,41 @@ func TestShimMapCheck_FixInvokesRehash(t *testing.T) {
 	}
 }
 
+// TestShimMapCheck_FixReportsShimCreateFailures checks that a shim the
+// rehash could not write fails the fix, even though the rebuilt cache
+// then matches disk (a locked shim's old file is still there).
+func TestShimMapCheck_FixReportsShimCreateFailures(t *testing.T) {
+	dir := shimMapLayout(t, "python")
+	cacheBeforeFix := shim.ShimMap{}
+	cacheAfterFix := shim.ShimMap{"python": {Runtime: "python"}}
+
+	c := newShimMapCheck()
+	c.shimsDir = func() string { return dir }
+	loadCount := 0
+	c.loadShimMap = func() (shim.ShimMap, error) {
+		loadCount++
+		if loadCount == 1 {
+			return cacheBeforeFix, nil
+		}
+		return cacheAfterFix, nil
+	}
+	wantErr := errors.New("file in use")
+	rh := &fakeRehasher{createFailures: []shim.ShimFailure{{Name: "python", Err: wantErr}}}
+	c.newManager = func() (rehasher, error) { return rh, nil }
+
+	got := c.Run()
+	if !got.Fixable() {
+		t.Fatalf("precondition: expected fixable finding")
+	}
+	err := got.Fix()
+	if err == nil {
+		t.Fatal("expected Fix to return an error when a shim could not be created")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Errorf("Fix error: got %v, want chain containing %v", err, wantErr)
+	}
+}
+
 func TestShimMapCheck_FixReportsResidualDrift(t *testing.T) {
 	// Some drift can't be resolved by rehash alone — orphan shim
 	// files persist because rehash doesn't delete shims whose

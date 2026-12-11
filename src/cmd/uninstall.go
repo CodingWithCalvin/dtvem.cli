@@ -143,10 +143,15 @@ Examples:
 			shimSpinner.Warning("Could not regenerate shims")
 			ui.Warning("You may need to run 'dtvem reshim' manually")
 		} else {
-			if _, err := manager.Rehash(); err != nil {
+			result, err := manager.Rehash()
+			switch {
+			case err != nil:
 				shimSpinner.Warning("Could not regenerate shims")
 				ui.Warning("You may need to run 'dtvem reshim' manually")
-			} else {
+			case len(result.CreateFailures) > 0:
+				shimSpinner.Warning("Some shims could not be regenerated")
+				shim.ReportCreateFailures(result.CreateFailures)
+			default:
 				shimSpinner.Success("Shims regenerated")
 			}
 		}
