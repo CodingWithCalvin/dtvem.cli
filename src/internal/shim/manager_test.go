@@ -758,6 +758,118 @@ func TestRehashResult_CreateErrorNilWithoutFailures(t *testing.T) {
 	}
 }
 
+// blockShim puts a directory where the named shim goes. A file can't be
+// written over a directory on any platform, which stands in for a running
+// shim on Windows.
+func blockShim(t *testing.T, shimsDir, name string) {
+	t.Helper()
+	blocked := filepath.Join(shimsDir, platformExeName(name))
+	if err := os.Mkdir(blocked, 0755); err != nil {
+		t.Fatalf("Failed to create %s: %v", blocked, err)
+	}
+}
+
+// TestCreateShims_CreatesAllAndReportsNone checks that CreateShims writes
+// every shim and returns no failures when nothing is in the way.
+func TestCreateShims_CreatesAllAndReportsNone(t *testing.T) {
+	m, shimsDir := newShimsTestManager(t)
+
+	names := []string{"node", "npm", "npx"}
+	if failures := m.CreateShims(names); failures != nil {
+		t.Fatalf("CreateShims() failures = %v, want nil", failures)
+	}
+
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(shimsDir, platformExeName(name))); err != nil {
+			t.Errorf("shim %q should have been created: %v", name, err)
+		}
+	}
+}
+
+// TestCreateShimsForRuntime_ContinuesPastUnwritableShim is the regression
+// test for install-time shim creation. Installing a version used to stop
+// at the first shim it could not write (on Windows, one that was running,
+// such as python.exe from the version already in use), leave every shim
+// after it uncreated, skip the shim-map update and fail the install even
+// though the version was installed.
+func TestCreateShimsForRuntime_ContinuesPastUnwritableShim(t *testing.T) {
+	m, shimsDir := newShimsTestManager(t)
+
+	// The version in use already has a node shim, which is running.
+	if err := SaveShimMap(ShimMap{
+		"node": {Runtime: "node", Versions: []string{"20.18.0"}},
+	}); err != nil {
+		t.Fatalf("SaveShimMap() error: %v", err)
+	}
+	blockShim(t, shimsDir, "node")
+
+	names := []string{"corepack", "node", "npm", "npx"}
+	failures, err := m.CreateShimsForRuntime("node", "22.12.0", names)
+	if err != nil {
+		t.Fatalf("CreateShimsForRuntime() error = %v, want nil when only some shims fail", err)
+	}
+
+	if len(failures) != 1 || failures[0].Name != "node" {
+		t.Fatalf("failures = %v, want only node", failures)
+	}
+	if failures[0].Err == nil {
+		t.Error("failures[0].Err is nil, want the error from creating the shim")
+	}
+
+	// "node" sorts before npm and npx, so they show the loop went on.
+	for _, name := range []string{"corepack", "npm", "npx"} {
+		if _, err := os.Stat(filepath.Join(shimsDir, platformExeName(name))); err != nil {
+			t.Errorf("shim %q should have been created: %v", name, err)
+		}
+	}
+
+	// Every name is in the cache with the new version, the one that
+	// could not be written included: its old file still serves the new
+	// version, but only if the cache says the new version provides it.
+	cache, err := loadShimMapFromDisk()
+	if err != nil {
+		t.Fatalf("loadShimMapFromDisk() error: %v", err)
+	}
+	want := ShimMap{
+		"corepack": {Runtime: "node", Versions: []string{"22.12.0"}},
+		"node":     {Runtime: "node", Versions: []string{"20.18.0", "22.12.0"}},
+		"npm":      {Runtime: "node", Versions: []string{"22.12.0"}},
+		"npx":      {Runtime: "node", Versions: []string{"22.12.0"}},
+	}
+	if !reflect.DeepEqual(cache, want) {
+		t.Errorf("cache = %+v, want %+v", cache, want)
+	}
+}
+
+// TestCreateShimsForRuntime_ErrorsWhenNoShimWritten checks that a failure
+// to write every shim is still an error, since that points at the shims
+// directory or the shim source rather than at one busy shim.
+func TestCreateShimsForRuntime_ErrorsWhenNoShimWritten(t *testing.T) {
+	m, shimsDir := newShimsTestManager(t)
+
+	names := []string{"python", "pythonw"}
+	for _, name := range names {
+		blockShim(t, shimsDir, name)
+	}
+
+	failures, err := m.CreateShimsForRuntime("python", "3.13.11", names)
+	if err == nil {
+		t.Fatal("CreateShimsForRuntime() error = nil, want an error when no shim could be written")
+	}
+
+	if len(failures) != len(names) {
+		t.Fatalf("failures = %v, want one for each of %v", failures, names)
+	}
+	for i, failure := range failures {
+		if failure.Name != names[i] {
+			t.Errorf("failures[%d].Name = %q, want %q", i, failure.Name, names[i])
+		}
+		if !errors.Is(err, failure.Err) {
+			t.Errorf("error = %v, want it to wrap %v", err, failure.Err)
+		}
+	}
+}
+
 // TestRehashWithCallback_EmptyScanKeepsShims verifies the guard around
 // pruning: when the scan finds nothing, that signals a broken or
 // unreadable versions tree rather than "everything was uninstalled", and

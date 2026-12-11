@@ -67,7 +67,7 @@ Example:
 			printCreatedShims(result)
 		}
 
-		reportShimCreateFailures(result.CreateFailures)
+		shim.ReportCreateFailures(result.CreateFailures)
 
 		if len(result.RemovedShims) > 0 {
 			ui.Info("Removed %d orphan shim(s): %s",
@@ -121,19 +121,6 @@ func printCreatedShims(result *shim.RehashResult) {
 	fmt.Println(table.Render())
 	fmt.Println()
 	ui.Success("Created %d shims for %d runtime(s)", result.TotalShims, len(result.ShimsByRuntime))
-}
-
-// reportShimCreateFailures names each shim a rehash could not write, and
-// how to retry. A shim that is running can't be replaced on Windows, so
-// the usual remedy is to run reshim again once it has exited.
-func reportShimCreateFailures(failures []shim.ShimFailure) {
-	if len(failures) == 0 {
-		return
-	}
-	for _, failure := range failures {
-		ui.Warning("%v", failure.Err)
-	}
-	ui.Info("Run 'dtvem reshim' once nothing is using these shims")
 }
 
 func init() {

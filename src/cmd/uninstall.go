@@ -150,7 +150,7 @@ Examples:
 				ui.Warning("You may need to run 'dtvem reshim' manually")
 			case len(result.CreateFailures) > 0:
 				shimSpinner.Warning("Some shims could not be regenerated")
-				reportShimCreateFailures(result.CreateFailures)
+				shim.ReportCreateFailures(result.CreateFailures)
 			default:
 				shimSpinner.Success("Shims regenerated")
 			}
