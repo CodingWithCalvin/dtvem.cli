@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -657,6 +658,103 @@ func TestRehashWithCallback_PrunesOrphans(t *testing.T) {
 		if _, ok := cache[name]; !ok {
 			t.Errorf("shim %q on disk is missing from the cache", name)
 		}
+	}
+}
+
+// installFakeVersion lays out an installed runtime version under the test
+// root's versions directory with the given executables, in the directory
+// DiscoverShimsForVersion scans first on this platform.
+func installFakeVersion(t *testing.T, runtimeName, version string, execs ...string) {
+	t.Helper()
+
+	execDir := filepath.Join(config.DefaultPaths().Versions, runtimeName, version)
+	if runtime.GOOS != constants.OSWindows {
+		execDir = filepath.Join(execDir, "bin")
+	}
+	if err := os.MkdirAll(execDir, 0755); err != nil {
+		t.Fatalf("Failed to create version directory: %v", err)
+	}
+	for _, name := range execs {
+		writeExecutable(t, filepath.Join(execDir, platformExeName(name)))
+	}
+}
+
+// TestRehashWithCallback_ContinuesPastUnwritableShim is the regression
+// test for #310. Reshim used to return on the first shim it could not
+// write (on Windows, one that was running), so every shim after it in
+// map order went uncreated, for any runtime, and pruning and the summary
+// never ran.
+func TestRehashWithCallback_ContinuesPastUnwritableShim(t *testing.T) {
+	m, shimsDir := newShimsTestManager(t)
+
+	installFakeVersion(t, "node", "22.12.0", "node", "npm")
+	installFakeVersion(t, "python", "3.13.11", "python")
+
+	// A directory where the node shim goes can't be overwritten with a
+	// file on any platform, which stands in for a running shim on
+	// Windows. "node" sorts first, so the shims of both runtimes come
+	// after it.
+	blocked := filepath.Join(shimsDir, platformExeName("node"))
+	if err := os.Mkdir(blocked, 0755); err != nil {
+		t.Fatalf("Failed to create %s: %v", blocked, err)
+	}
+
+	// An orphan, to show that pruning still runs.
+	writeExecutable(t, filepath.Join(shimsDir, platformExeName("ruff")))
+
+	result, err := m.RehashWithCallback(nil)
+	if err != nil {
+		t.Fatalf("RehashWithCallback() error: %v", err)
+	}
+
+	if len(result.CreateFailures) != 1 || result.CreateFailures[0].Name != "node" {
+		t.Fatalf("CreateFailures = %v, want only node", result.CreateFailures)
+	}
+	if result.CreateFailures[0].Err == nil {
+		t.Error("CreateFailures[0].Err is nil, want the error from creating the shim")
+	}
+	if err := result.CreateError(); !errors.Is(err, result.CreateFailures[0].Err) {
+		t.Errorf("CreateError() = %v, want it to wrap %v", err, result.CreateFailures[0].Err)
+	}
+
+	for _, name := range []string{"npm", "python"} {
+		if _, err := os.Stat(filepath.Join(shimsDir, platformExeName(name))); err != nil {
+			t.Errorf("shim %q should have been created: %v", name, err)
+		}
+	}
+
+	if result.TotalShims != 2 {
+		t.Errorf("TotalShims = %d, want 2", result.TotalShims)
+	}
+	wantByRuntime := map[string][]string{"node": {"npm"}, "python": {"python"}}
+	if !reflect.DeepEqual(result.ShimsByRuntime, wantByRuntime) {
+		t.Errorf("ShimsByRuntime = %v, want %v", result.ShimsByRuntime, wantByRuntime)
+	}
+
+	if !reflect.DeepEqual(result.RemovedShims, []string{"ruff"}) {
+		t.Errorf("RemovedShims = %v, want [ruff]", result.RemovedShims)
+	}
+
+	// The cache still records the shim that could not be written: it
+	// says which runtime owns the name, and a locked shim's old file is
+	// still on disk.
+	cache, err := loadShimMapFromDisk()
+	if err != nil {
+		t.Fatalf("loadShimMapFromDisk() error: %v", err)
+	}
+	for _, name := range []string{"node", "npm", "python"} {
+		if _, ok := cache[name]; !ok {
+			t.Errorf("cache is missing %q", name)
+		}
+	}
+}
+
+// TestRehashResult_CreateErrorNilWithoutFailures checks that a rehash
+// that wrote every shim reports no error to callers that use CreateError.
+func TestRehashResult_CreateErrorNilWithoutFailures(t *testing.T) {
+	result := &RehashResult{TotalShims: 3}
+	if err := result.CreateError(); err != nil {
+		t.Errorf("CreateError() = %v, want nil", err)
 	}
 }
 

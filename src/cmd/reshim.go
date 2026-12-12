@@ -45,10 +45,12 @@ Example:
 		// Collect display names as we process
 		displayNames := make(map[string]string)
 
-		// Regenerate shims with per-runtime progress
+		// Regenerate shims with per-runtime progress. The callback runs
+		// while installed versions are scanned; every shim is written
+		// after the scan, so the message must not claim more than that.
 		result, err := manager.RehashWithCallback(func(runtimeName, displayName string) {
 			displayNames[runtimeName] = displayName
-			ui.Info("Regenerating shims for %s...", displayName)
+			ui.Info("Scanning %s...", displayName)
 		})
 
 		if err != nil {
@@ -59,42 +61,13 @@ Example:
 
 		fmt.Println()
 
-		// Display results in a table
-		table := tui.NewTable("Runtime", "Shims")
-		table.SetTitle("Shims Created")
-
-		// Sort runtime names for consistent output
-		runtimeNames := make([]string, 0, len(result.ShimsByRuntime))
-		for name := range result.ShimsByRuntime {
-			runtimeNames = append(runtimeNames, name)
-		}
-		sort.Strings(runtimeNames)
-
-		for _, runtimeName := range runtimeNames {
-			shims := result.ShimsByRuntime[runtimeName]
-			sort.Strings(shims)
-
-			// Get display name from provider
-			displayName := runtimeName
-			if provider, err := runtime.Get(runtimeName); err == nil {
-				displayName = provider.DisplayName()
-			} else if len(displayName) > 0 {
-				// Capitalize first letter as fallback
-				displayName = strings.ToUpper(displayName[:1]) + displayName[1:]
-			}
-
-			// Format shims list (truncate if too long)
-			shimList := strings.Join(shims, ", ")
-			if len(shimList) > 60 {
-				shimList = shimList[:57] + "..."
-			}
-
-			table.AddRow(displayName, shimList)
+		// Every shim can fail to be written (all of them running, say);
+		// an empty table and "Created 0 shims" would read as success.
+		if result.TotalShims > 0 {
+			printCreatedShims(result)
 		}
 
-		fmt.Println(table.Render())
-		fmt.Println()
-		ui.Success("Created %d shims for %d runtime(s)", result.TotalShims, len(result.ShimsByRuntime))
+		reportShimCreateFailures(result.CreateFailures)
 
 		if len(result.RemovedShims) > 0 {
 			ui.Info("Removed %d orphan shim(s): %s",
@@ -108,6 +81,59 @@ Example:
 			ui.Warning("Could not remove orphan shim '%s': %v", failure.Name, failure.Err)
 		}
 	},
+}
+
+// printCreatedShims shows the shims a rehash created as a table, one row
+// per runtime, followed by a summary line.
+func printCreatedShims(result *shim.RehashResult) {
+	table := tui.NewTable("Runtime", "Shims")
+	table.SetTitle("Shims Created")
+
+	// Sort runtime names for consistent output
+	runtimeNames := make([]string, 0, len(result.ShimsByRuntime))
+	for name := range result.ShimsByRuntime {
+		runtimeNames = append(runtimeNames, name)
+	}
+	sort.Strings(runtimeNames)
+
+	for _, runtimeName := range runtimeNames {
+		shims := result.ShimsByRuntime[runtimeName]
+		sort.Strings(shims)
+
+		// Get display name from provider
+		displayName := runtimeName
+		if provider, err := runtime.Get(runtimeName); err == nil {
+			displayName = provider.DisplayName()
+		} else if len(displayName) > 0 {
+			// Capitalize first letter as fallback
+			displayName = strings.ToUpper(displayName[:1]) + displayName[1:]
+		}
+
+		// Format shims list (truncate if too long)
+		shimList := strings.Join(shims, ", ")
+		if len(shimList) > 60 {
+			shimList = shimList[:57] + "..."
+		}
+
+		table.AddRow(displayName, shimList)
+	}
+
+	fmt.Println(table.Render())
+	fmt.Println()
+	ui.Success("Created %d shims for %d runtime(s)", result.TotalShims, len(result.ShimsByRuntime))
+}
+
+// reportShimCreateFailures names each shim a rehash could not write, and
+// how to retry. A shim that is running can't be replaced on Windows, so
+// the usual remedy is to run reshim again once it has exited.
+func reportShimCreateFailures(failures []shim.ShimFailure) {
+	if len(failures) == 0 {
+		return
+	}
+	for _, failure := range failures {
+		ui.Warning("%v", failure.Err)
+	}
+	ui.Info("Run 'dtvem reshim' once nothing is using these shims")
 }
 
 func init() {
