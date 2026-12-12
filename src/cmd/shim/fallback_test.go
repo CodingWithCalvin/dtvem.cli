@@ -16,6 +16,7 @@ import (
 
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/constants"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/path"
+	"github.com/CodingWithCalvin/dtvem.cli/src/internal/testutil"
 )
 
 // The tests in this file run the shim as real processes. TestMain turns the
@@ -41,7 +42,7 @@ const (
 
 func TestMain(m *testing.M) {
 	if os.Getenv(envRunAsShim) == "" {
-		os.Exit(m.Run())
+		os.Exit(testutil.RunIsolated(m))
 	}
 
 	hops, _ := strconv.Atoi(os.Getenv(envHops))
