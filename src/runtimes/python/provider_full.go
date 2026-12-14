@@ -505,7 +505,7 @@ func (p *Provider) GlobalPackages(installPath string) ([]string, error) {
 	packageNames := make([]string, 0, len(packages))
 	for _, pkg := range packages {
 		name := strings.ToLower(pkg.Name)
-		if name != "pip" && name != "setuptools" && name != "wheel" {
+		if name != pipName && name != "setuptools" && name != "wheel" {
 			packageNames = append(packageNames, pkg.Name)
 		}
 	}

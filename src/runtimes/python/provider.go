@@ -19,6 +19,19 @@ import (
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/runtime"
 )
 
+// Keep these names constants rather than literals in this package's code.
+// goconst counts the literals in the tests too, and reports a repeated string
+// at whichever occurrence it reads first, which can move into this code when a
+// file is added to the package.
+const (
+	// runtimeName is the name dtvem knows Python by.
+	runtimeName = "python"
+	// pipName is pip's name: its command, and so a shim, and its package.
+	pipName = "pip"
+	// pip3Name is the name of pip's version-suffixed command, also a shim.
+	pip3Name = "pip3"
+)
+
 // Provider implements the runtime.Provider interface for Python.
 type Provider struct{}
 
@@ -29,7 +42,7 @@ func NewProvider() *Provider {
 
 // Name returns the runtime name.
 func (p *Provider) Name() string {
-	return "python"
+	return runtimeName
 }
 
 // DisplayName returns the human-readable name.
@@ -39,7 +52,7 @@ func (p *Provider) DisplayName() string {
 
 // Shims returns the list of shim executables for Python.
 func (p *Provider) Shims() []string {
-	return []string{"python", "python3", "pip", "pip3"}
+	return []string{"python", "python3", pipName, pip3Name}
 }
 
 // ExecutablePath returns the path to the Python executable for a version.
@@ -83,7 +96,7 @@ func (p *Provider) InstallPath(version string) (string, error) {
 
 // ShouldReshimAfter returns true if the command installs or uninstalls packages.
 func (p *Provider) ShouldReshimAfter(shimName string, args []string) bool {
-	if shimName != "pip" && shimName != "pip3" {
+	if shimName != pipName && shimName != pip3Name {
 		return false
 	}
 
