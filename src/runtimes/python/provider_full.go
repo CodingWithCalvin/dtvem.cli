@@ -193,11 +193,19 @@ func (p *Provider) install(version, build string) error {
 
 	shimSpinner := ui.NewSpinner("Creating shims...")
 	shimSpinner.Start()
-	if err := p.createShims(version); err != nil {
+	shimFailures, err := p.createShims(version)
+	if err != nil {
 		shimSpinner.Error("Failed to create shims")
 		return fmt.Errorf("failed to create shims: %w", err)
 	}
-	shimSpinner.Success("Shims created")
+	if len(shimFailures) > 0 {
+		// The version is installed; a shim that could not be written
+		// (on Windows, one that is running) is retried by reshim.
+		shimSpinner.Warning("Some shims could not be created")
+		shim.ReportCreateFailures(shimFailures)
+	} else {
+		shimSpinner.Success("Shims created")
+	}
 
 	ui.Success("Python v%s installed successfully", version)
 	ui.Info("Location: %s", installPath)
@@ -219,16 +227,19 @@ func (p *Provider) install(version, build string) error {
 // (python3, pip3) that error at invocation time. Pip executables only
 // appear in Scripts/ after installPipIfNeeded succeeds, and scanning here
 // ensures they're picked up when present and silently skipped when not.
-func (p *Provider) createShims(version string) error {
+//
+// Shims that could not be written are returned rather than failing the
+// install; see shim.Manager.CreateShimsForRuntime.
+func (p *Provider) createShims(version string) ([]shim.ShimFailure, error) {
 	manager, err := shim.NewManager()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	versionDir := config.RuntimeVersionPath("python", version)
 	shimNames := shim.DiscoverShimsForVersion(versionDir)
 	if len(shimNames) == 0 {
-		return fmt.Errorf("no executables found in %s", versionDir)
+		return nil, fmt.Errorf("no executables found in %s", versionDir)
 	}
 
 	return manager.CreateShimsForRuntime("python", version, shimNames)

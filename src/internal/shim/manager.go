@@ -13,6 +13,7 @@ import (
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/config"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/constants"
 	runtimepkg "github.com/CodingWithCalvin/dtvem.cli/src/internal/runtime"
+	"github.com/CodingWithCalvin/dtvem.cli/src/internal/ui"
 )
 
 // Manager handles shim creation and management
@@ -100,14 +101,21 @@ func createCmdWrapper(shimName string) error {
 	return os.WriteFile(cmdPath, []byte(content), 0644)
 }
 
-// CreateShims creates multiple shims at once
-func (m *Manager) CreateShims(shimNames []string) error {
+// CreateShims creates a shim for each name and returns the ones that could
+// not be written, in the order given, or nil when every shim was created.
+//
+// Each shim is created on its own. A failure is collected and the rest
+// still get created: on Windows a shim that is running cannot be
+// replaced, and stopping at the first one used to leave every shim after
+// it uncreated.
+func (m *Manager) CreateShims(shimNames []string) []ShimFailure {
+	var failures []ShimFailure
 	for _, shimName := range shimNames {
 		if err := m.CreateShim(shimName); err != nil {
-			return err
+			failures = append(failures, ShimFailure{Name: shimName, Err: err})
 		}
 	}
-	return nil
+	return failures
 }
 
 // CreateShimsForRuntime creates shim files for the given names and registers
@@ -124,10 +132,27 @@ func (m *Manager) CreateShims(shimNames []string) error {
 // detect at invocation time when the active runtime version is not one
 // that provides the executable, and surface a clear error rather than
 // silently running the runtime binary.
-func (m *Manager) CreateShimsForRuntime(runtimeName, version string, shimNames []string) error {
-	if err := m.CreateShims(shimNames); err != nil {
-		return err
-	}
+//
+// Every shim is attempted, as in CreateShims, and the ones that could not
+// be written are returned rather than treated as fatal: the runtime
+// version is already installed by the time its shims are created, and on
+// Windows a shim that is running cannot be replaced.
+//
+// Every name is registered in the shim map, including one whose file
+// could not be written. A shim that could not be replaced because it is
+// running still exists on disk, and every shim is a copy of the same
+// dtvem-shim binary, so it serves the new version as soon as the cache
+// says the new version provides it. Left out of the cache, that shim
+// would report that the new version does not provide the executable. A
+// name with no file on disk shows up as drift in doctor's shim-map check,
+// which points at reshim, as after a rehash.
+//
+// The error is non-nil when no shim could be written at all, which points
+// at the shims directory or the shim source rather than at one busy shim,
+// or when the shim map could not be updated. The failures are returned in
+// either case.
+func (m *Manager) CreateShimsForRuntime(runtimeName, version string, shimNames []string) ([]ShimFailure, error) {
+	failures := m.CreateShims(shimNames)
 
 	entries := make(ShimMap, len(shimNames))
 	for _, name := range shimNames {
@@ -137,7 +162,15 @@ func (m *Manager) CreateShimsForRuntime(runtimeName, version string, shimNames [
 		}
 	}
 
-	return MergeShimMap(entries)
+	var errs []error
+	if len(shimNames) > 0 && len(failures) == len(shimNames) {
+		errs = append(errs, joinShimFailures(failures))
+	}
+	if err := MergeShimMap(entries); err != nil {
+		errs = append(errs, err)
+	}
+
+	return failures, errors.Join(errs...)
 }
 
 // RemoveShim removes a shim
@@ -215,11 +248,7 @@ type RehashResult struct {
 // CreateFailures, or nil when every shim was created. It is for callers
 // that report a rehash as a single outcome.
 func (r *RehashResult) CreateError() error {
-	errs := make([]error, 0, len(r.CreateFailures))
-	for _, failure := range r.CreateFailures {
-		errs = append(errs, failure.Err)
-	}
-	return errors.Join(errs...)
+	return joinShimFailures(r.CreateFailures)
 }
 
 // ShimFailure records a shim file that could not be created or deleted.
@@ -228,6 +257,29 @@ type ShimFailure struct {
 	Name string
 	// Err is the error returned by the attempt.
 	Err error
+}
+
+// joinShimFailures returns an error that joins the error of every
+// failure, or nil when there are none.
+func joinShimFailures(failures []ShimFailure) error {
+	errs := make([]error, 0, len(failures))
+	for _, failure := range failures {
+		errs = append(errs, failure.Err)
+	}
+	return errors.Join(errs...)
+}
+
+// ReportCreateFailures warns about each shim that could not be written,
+// and says how to retry. A shim that is running can't be replaced on
+// Windows, so the usual remedy is to run reshim once it has exited.
+func ReportCreateFailures(failures []ShimFailure) {
+	if len(failures) == 0 {
+		return
+	}
+	for _, failure := range failures {
+		ui.Warning("%v", failure.Err)
+	}
+	ui.Info("Run 'dtvem reshim' once nothing is using these shims")
 }
 
 // RuntimeShimInfo contains shim information for a single runtime
@@ -361,11 +413,10 @@ func (m *Manager) RehashWithCallback(callback RehashCallback) (*RehashResult, er
 // returns the names created, grouped by the runtime that owns them, along
 // with the shims that could not be written.
 //
-// Each shim is created on its own. A failure is collected and the rest
-// still get created: on Windows a shim that is running cannot be
-// replaced, and stopping at the first one used to leave every shim after
-// it uncreated, for any runtime. Names are created in sorted order so the
-// outcome does not depend on map iteration order.
+// Each shim is created on its own, as in CreateShims, so one that cannot
+// be written (on Windows, one that is running) does not stop the rest,
+// for any runtime. Names are created in sorted order so the outcome does
+// not depend on map iteration order.
 func (m *Manager) createMappedShims(shimMap ShimMap) (byRuntime map[string][]string, failures []ShimFailure) {
 	names := make([]string, 0, len(shimMap))
 	for name := range shimMap {
@@ -373,10 +424,15 @@ func (m *Manager) createMappedShims(shimMap ShimMap) (byRuntime map[string][]str
 	}
 	sort.Strings(names)
 
+	failures = m.CreateShims(names)
+	failed := make(map[string]bool, len(failures))
+	for _, failure := range failures {
+		failed[failure.Name] = true
+	}
+
 	byRuntime = make(map[string][]string)
 	for _, name := range names {
-		if err := m.CreateShim(name); err != nil {
-			failures = append(failures, ShimFailure{Name: name, Err: err})
+		if failed[name] {
 			continue
 		}
 		runtimeName := shimMap[name].Runtime
