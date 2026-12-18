@@ -16,9 +16,9 @@ import (
 // environment in.
 const venvDir = ".venv"
 
-// venvConfigFile is the file in a virtual environment that records the
+// VenvConfigFile is the file in a virtual environment that records the
 // Python it was built from.
-const venvConfigFile = "pyvenv.cfg"
+const VenvConfigFile = "pyvenv.cfg"
 
 // resolveVenv returns the Python version the virtual environment in dir's
 // .venv was built from. The bool is false when dir has no project virtual
@@ -38,7 +38,7 @@ func resolveVenv(dir, runtimeName string) (Resolution, bool, error) {
 		return Resolution{}, false, nil
 	}
 
-	path := filepath.Join(venv, venvConfigFile)
+	path := filepath.Join(venv, VenvConfigFile)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Resolution{}, false, nil
@@ -100,7 +100,7 @@ func parseVenvVersion(path, content string) (string, error) {
 // the major.minor, it returns the major.minor, so callers report it as not
 // installed and suggest installing that line.
 func matchVenvVersion(runtimeName, venvVersion string) string {
-	installed := installedVersions(runtimeName)
+	installed := InstalledVersions(runtimeName)
 	if slices.Contains(installed, venvVersion) {
 		return venvVersion
 	}

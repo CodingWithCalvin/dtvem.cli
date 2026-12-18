@@ -142,3 +142,50 @@ func TestFindSecondaryExecutable_NotFoundReturnsError(t *testing.T) {
 		t.Errorf("expected empty path on error, got %q", got)
 	}
 }
+
+func TestExecutableDirs_ListsOnlyExistingDirsInSearchOrder(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "3.12.0")
+	runtimePath := filepath.Join(binDir, runtimeBin("python"))
+	touch(t, runtimePath)
+	touch(t, filepath.Join(binDir, "Scripts", secondaryBin("pip", constants.ExtExe)))
+	touch(t, filepath.Join(root, "Scripts", secondaryBin("uv", constants.ExtExe)))
+
+	got := ExecutableDirs(runtimePath)
+
+	want := []string{binDir, filepath.Join(binDir, "Scripts"), filepath.Join(root, "Scripts")}
+	if len(got) != len(want) {
+		t.Fatalf("ExecutableDirs() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("ExecutableDirs()[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestExecutableDirs_SkipsMissingScriptsDirs(t *testing.T) {
+	dir := t.TempDir()
+	runtimePath := filepath.Join(dir, "bin", runtimeBin("node"))
+	touch(t, runtimePath)
+
+	got := ExecutableDirs(runtimePath)
+
+	want := filepath.Join(dir, "bin")
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("ExecutableDirs() = %v, want [%s]", got, want)
+	}
+}
+
+func TestExecutableDirs_FileNamedScriptsIsNotADir(t *testing.T) {
+	dir := t.TempDir()
+	runtimePath := filepath.Join(dir, runtimeBin("ruby"))
+	touch(t, runtimePath)
+	touch(t, filepath.Join(dir, "Scripts"))
+
+	got := ExecutableDirs(runtimePath)
+
+	if len(got) != 1 || got[0] != dir {
+		t.Errorf("ExecutableDirs() = %v, want [%s]", got, dir)
+	}
+}

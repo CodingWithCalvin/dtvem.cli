@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -911,5 +912,70 @@ func TestLocalVersion_IgnoresGlobal(t *testing.T) {
 
 	if got, err := LocalVersion("node"); err == nil {
 		t.Errorf("LocalVersion() = %q, want an error when only a global version is set", got)
+	}
+}
+
+func TestInstalledVersions_HighestFirst(t *testing.T) {
+	f := newVersionFixture(t)
+	f.install("node", "9.11.2", "20.11.0", "22.1.0", "18.19.0", "22.12.0")
+
+	got := InstalledVersions("node")
+
+	want := []string{"22.12.0", "22.1.0", "20.11.0", "18.19.0", "9.11.2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("InstalledVersions() = %v, want %v", got, want)
+	}
+}
+
+func TestInstalledVersions_NoneInstalled(t *testing.T) {
+	newVersionFixture(t)
+
+	if got := InstalledVersions("node"); got != nil {
+		t.Errorf("InstalledVersions() = %v, want nil", got)
+	}
+}
+
+func TestResolveSpec(t *testing.T) {
+	tests := []struct {
+		name    string
+		runtime string
+		raw     string
+		want    string
+	}{
+		{name: "exact version", runtime: "node", raw: "20.11.0", want: "20.11.0"},
+		{name: "exact version not installed", runtime: "node", raw: "23.0.0", want: "23.0.0"},
+		{name: "runtime prefix is dropped", runtime: "node", raw: "v20.11.0", want: "20.11.0"},
+		{name: "partial picks highest installed", runtime: "node", raw: "22", want: "22.12.0"},
+		{name: "partial with no installed match stays partial", runtime: "node", raw: "21", want: "21"},
+		{name: "ruby pre-release", runtime: "ruby", raw: "4.0.0-preview2", want: "4.0.0-preview2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newVersionFixture(t)
+			f.install("node", "20.11.0", "22.1.0", "22.12.0")
+
+			got, err := ResolveSpec(tt.runtime, "--flag", tt.raw)
+			if err != nil {
+				t.Fatalf("ResolveSpec() error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("ResolveSpec() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveSpec_Unsupported(t *testing.T) {
+	newVersionFixture(t)
+
+	_, err := ResolveSpec("node", "--dtvem-version", "lts/*")
+
+	var fileErr *VersionFileError
+	if !errors.As(err, &fileErr) {
+		t.Fatalf("ResolveSpec() error = %v, want *VersionFileError", err)
+	}
+	if fileErr.Path != "--dtvem-version" || fileErr.Value != "lts/*" {
+		t.Errorf("VersionFileError = %+v, want Path --dtvem-version and Value lts/*", fileErr)
 	}
 }

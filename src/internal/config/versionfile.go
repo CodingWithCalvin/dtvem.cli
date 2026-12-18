@@ -45,7 +45,7 @@ type versionFileRules struct {
 
 // VersionFileError reports a version file whose contents dtvem cannot use.
 type VersionFileError struct {
-	Path  string // the version file
+	Path  string // the version file, or the flag a version was typed after (see ResolveSpec)
 	Tool  string // the tool whose line is at fault in a .tool-versions file; "" otherwise
 	Value string // the version it asks for; "" when it names none
 }
@@ -201,16 +201,30 @@ func resolveSpec(runtimeName, spec string) string {
 		return spec
 	}
 
-	resolved, err := version.ResolvePartialVersion(spec, installedVersions(runtimeName))
+	resolved, err := version.ResolvePartialVersion(spec, InstalledVersions(runtimeName))
 	if err != nil {
 		return spec
 	}
 	return resolved
 }
 
-// installedVersions returns the names of the installed versions of a
-// runtime, or nil if none are installed.
-func installedVersions(runtimeName string) []string {
+// ResolveSpec returns the version raw selects for runtimeName, read the way
+// a version file is: the runtime's prefix ("v" for Node.js) is dropped, an
+// exact version is used as it is, and a partial one ("22") selects the
+// highest installed match (see resolveSpec). Anything a version file could
+// not name is a *VersionFileError whose Path is source, the place raw came
+// from.
+func ResolveSpec(runtimeName, source, raw string) (string, error) {
+	spec, err := versionFiles[runtimeName].version(source, raw)
+	if err != nil {
+		return "", err
+	}
+	return resolveSpec(runtimeName, spec), nil
+}
+
+// InstalledVersions returns the names of the installed versions of a
+// runtime, highest first, or nil if none are installed.
+func InstalledVersions(runtimeName string) []string {
 	entries, err := os.ReadDir(filepath.Join(DefaultPaths().Versions, runtimeName))
 	if err != nil {
 		return nil
@@ -222,5 +236,6 @@ func installedVersions(runtimeName string) []string {
 			versions = append(versions, entry.Name())
 		}
 	}
+	slices.SortFunc(versions, func(a, b string) int { return version.Compare(b, a) })
 	return versions
 }

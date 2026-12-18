@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/runtime"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/shim"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/ui"
+	versionpkg "github.com/CodingWithCalvin/dtvem.cli/src/internal/version"
 
 	// Import runtime providers to register them
 	_ "github.com/CodingWithCalvin/dtvem.cli/src/runtimes/node"
@@ -53,11 +56,18 @@ func runShim() error {
 		}
 	}
 
+	// Take out the shim's own flags (--dtvem-version-override,
+	// --dtvem-version), which the command must not see.
+	args, versionOverride, err := parseOverride(os.Args[1:])
+	if err != nil {
+		return err
+	}
+
 	// Determine which runtime this shim belongs to
 	runtimeName, known := mapShimToRuntime(shimName)
 	if !known {
 		ui.Debug("No runtime claims shim: %s", shimName)
-		return handleUnknownShim(shimName)
+		return handleUnknownShim(shimName, args)
 	}
 	ui.Debug("Mapped to runtime: %s", runtimeName)
 
@@ -69,21 +79,29 @@ func runShim() error {
 	}
 
 	// Resolve which version to use
-	resolution, err := config.Resolve(runtimeName)
+	resolution, err := resolveVersion(shimName, args, runtimeName, provider.DisplayName(), versionOverride)
 	if errors.Is(err, config.ErrNoVersion) {
 		ui.Debug("Version resolution failed: %v", err)
 		// No dtvem version configured - try to fallback to system PATH
-		return handleNoConfiguredVersion(shimName, runtimeName, provider)
+		return handleNoConfiguredVersion(shimName, args, runtimeName, provider)
 	}
 	if err != nil {
-		// A version file could not be read or asks for something dtvem
-		// cannot use. Running another version in its place would hide
-		// that the project's pin is not being honored.
-		ui.Error("%v", err)
-		return fmt.Errorf("could not resolve the %s version", provider.DisplayName())
+		return err
 	}
 	version := resolution.Version
 	ui.Debug("Resolved version: %s (from %s)", version, resolution.Source)
+
+	// Check if the version is installed. This comes before the check below:
+	// a version that is not installed provides nothing, and saying only
+	// that it lacks the command hid that it is missing altogether.
+	installed, err := provider.IsInstalled(version)
+	if err != nil {
+		return fmt.Errorf("could not check if %s %s is installed: %w", runtimeName, version, err)
+	}
+	if !installed {
+		ui.Debug("Version %s is not installed", version)
+		return notInstalledError(shimName, args, runtimeName, provider.DisplayName(), resolution)
+	}
 
 	// If this is a secondary executable (e.g. uv mapped to python) and the
 	// shim-map cache knows which versions provide it, verify the active
@@ -94,36 +112,23 @@ func runShim() error {
 		if entry, ok := shim.Lookup(shimName); ok && len(entry.Versions) > 0 {
 			if !versionProvides(entry.Versions, version) {
 				ui.Debug("Active version %s not in providing-versions list %v", version, entry.Versions)
-				return notAvailableInVersionError(shimName, runtimeName, provider.DisplayName(), version, entry.Versions)
+				return notAvailableInVersionError(shimName, args, runtimeName, provider.DisplayName(), resolution, entry.Versions)
 			}
 		}
 	}
 
-	// Check if the version is installed
-	installed, err := provider.IsInstalled(version)
-	if err != nil {
-		return fmt.Errorf("could not check if %s %s is installed: %w", runtimeName, version, err)
-	}
-
-	if !installed {
-		ui.Debug("Version %s is not installed", version)
-		ui.Error("%s %s is configured but not installed", provider.DisplayName(), version)
-		ui.Info("Set by: %s", resolution.Source)
-		ui.Info("To install, run: dtvem install %s %s", runtimeName, version)
-		return fmt.Errorf("version not installed")
-	}
-
 	// Get the path to the actual executable
-	execPath, err := provider.ExecutablePath(version)
+	baseExecPath, err := provider.ExecutablePath(version)
 	if err != nil {
 		return fmt.Errorf("could not find %s %s executable: %w", runtimeName, version, err)
 	}
-	ui.Debug("Base executable path: %s", execPath)
+	ui.Debug("Base executable path: %s", baseExecPath)
 
 	// If the shim name differs from the base runtime name, find the
 	// secondary executable in the runtime install (e.g. pip, uv, npm).
+	execPath := baseExecPath
 	if shimName != runtimeName {
-		resolved, err := shim.FindSecondaryExecutable(execPath, shimName)
+		resolved, err := shim.FindSecondaryExecutable(baseExecPath, shimName)
 		if err != nil {
 			ui.Debug("Secondary executable lookup failed: %v", err)
 			return secondaryExecutableError(shimName, provider.DisplayName(), version)
@@ -141,14 +146,25 @@ func runShim() error {
 	for k, v := range providerEnv {
 		ui.Debug("Provider env: %s=%s", k, v)
 	}
+	env := mergeEnvironment(os.Environ(), providerEnv)
+
+	// The command may start other commands of this runtime (npm runs node),
+	// each through its own shim, which would resolve the working
+	// directory's version again and fail the same way. Putting this
+	// install first on PATH makes them run from it instead.
+	if versionOverride.active() {
+		dirs := shim.ExecutableDirs(baseExecPath)
+		ui.Debug("Prepending to PATH for the override: %v", dirs)
+		env = prependPath(env, dirs, goruntime.GOOS)
+	}
 
 	// Check if this command should trigger a reshim after execution
-	needsReshim := provider.ShouldReshimAfter(shimName, os.Args[1:])
+	needsReshim := provider.ShouldReshimAfter(shimName, args)
 
 	// Execute the actual binary
 	if needsReshim {
 		// Need to run code after execution, so use exec.Command
-		exitCode := executeCommandWithWait(execPath, os.Args[1:], providerEnv)
+		exitCode := executeCommandWithWait(execPath, args, env)
 
 		// If command succeeded, prompt for reshim
 		if exitCode == 0 {
@@ -158,7 +174,7 @@ func runShim() error {
 		os.Exit(exitCode)
 	} else {
 		// Normal execution - use syscall.Exec on Unix for efficiency
-		if err := executeCommand(execPath, os.Args[1:], providerEnv); err != nil {
+		if err := executeCommand(execPath, args, env); err != nil {
 			return fmt.Errorf("failed to execute %s: %w", execPath, err)
 		}
 	}
@@ -166,9 +182,49 @@ func runShim() error {
 	return nil
 }
 
+// resolveVersion returns the version the shim runs: the one the command
+// line asks for (see parseOverride), else the one config.Resolve finds. It
+// reports a version it cannot resolve. An error wrapping
+// config.ErrNoVersion means no version is configured, and is not reported.
+func resolveVersion(shimName string, args []string, runtimeName, displayName string, o override) (config.Resolution, error) {
+	if o.active() {
+		return resolveOverride(runtimeName, displayName, o)
+	}
+
+	res, err := config.Resolve(runtimeName)
+	if err == nil || errors.Is(err, config.ErrNoVersion) {
+		return res, err
+	}
+
+	// A version file could not be read or asks for something dtvem cannot
+	// use. Running another version in its place would hide that the
+	// project's pin is not being honored, so the user is told how to pick
+	// one instead.
+	ui.Error("%v", err)
+	var fileErr *config.VersionFileError
+	if errors.As(err, &fileErr) {
+		printHints(switchHints(commandLine(shimName, args), runtimeName, displayName,
+			config.Resolution{Source: fileErr.Path}, config.InstalledVersions(runtimeName),
+			globalVersion(runtimeName), "an installed version"), false)
+	}
+	return res, fmt.Errorf("could not resolve the %s version", displayName)
+}
+
+// notInstalledError reports that the version res selects is not installed:
+// what set it, how to install it, and how to run the command with an
+// installed version instead.
+func notInstalledError(shimName string, args []string, runtimeName, displayName string, res config.Resolution) error {
+	ui.Error("%s %s is not installed", displayName, res.Version)
+	ui.Info("Set by: %s", sourceLabel(res.Source))
+	ui.Info("To install it, run: dtvem install %s %s", runtimeName, res.Version)
+	printHints(switchHints(commandLine(shimName, args), runtimeName, displayName, res,
+		config.InstalledVersions(runtimeName), globalVersion(runtimeName), "an installed version"), true)
+	return fmt.Errorf("version not installed")
+}
+
 // handleNoConfiguredVersion handles the case when no dtvem version is configured
 // It attempts to fallback to system PATH or prompts for installation
-func handleNoConfiguredVersion(shimName, runtimeName string, provider runtime.ShimProvider) error {
+func handleNoConfiguredVersion(shimName string, args []string, runtimeName string, provider runtime.ShimProvider) error {
 	// Try to find the executable deeper in PATH (system installation)
 	systemPath := path.LookPathExcludingSelf(shimName, selfPath())
 
@@ -181,7 +237,7 @@ func handleNoConfiguredVersion(shimName, runtimeName string, provider runtime.Sh
 		fmt.Fprintln(os.Stderr) // Empty line for spacing
 
 		// Execute the system version (no provider env needed for system installations)
-		if err := executeFallback(systemPath); err != nil {
+		if err := executeFallback(systemPath, args); err != nil {
 			return fmt.Errorf("failed to execute system %s: %w", shimName, err)
 		}
 		return nil
@@ -288,7 +344,7 @@ func mapShimToRuntime(shimName string) (string, bool) {
 // shadow it. The warning goes to stderr so stdout stays clean for
 // piping, and it names the fix so the state is visible rather than
 // silently permanent.
-func handleUnknownShim(shimName string) error {
+func handleUnknownShim(shimName string, args []string) error {
 	systemPath := path.LookPathExcludingSelf(shimName, selfPath())
 	if systemPath == "" {
 		ui.Error("'%s' is not managed by dtvem and was not found in PATH", shimName)
@@ -300,7 +356,7 @@ func handleUnknownShim(shimName string) error {
 	ui.Info("Run 'dtvem reshim' to remove it.")
 	fmt.Fprintln(os.Stderr) // Empty line for spacing
 
-	if err := executeFallback(systemPath); err != nil {
+	if err := executeFallback(systemPath, args); err != nil {
 		return fmt.Errorf("failed to execute %s: %w", systemPath, err)
 	}
 	return nil
@@ -329,11 +385,11 @@ func selfPath() string {
 // executable reached this way may legitimately start the same command
 // again (node running a script that spawns node), and that shim must not
 // mistake itself for the loop.
-func executeFallback(systemPath string) error {
+func executeFallback(systemPath string, args []string) error {
 	if err := os.Setenv(fallbackEnvVar, systemPath); err != nil {
 		return fmt.Errorf("could not set %s: %w", fallbackEnvVar, err)
 	}
-	return executeCommand(systemPath, os.Args[1:], nil)
+	return executeCommand(systemPath, args, os.Environ())
 }
 
 // fallbackLoopError reports that a shim was launched by another shim's PATH
@@ -361,24 +417,27 @@ func secondaryExecutableError(shimName, displayName, version string) error {
 // notAvailableInVersionError formats a richer error using the providing-
 // versions data recorded in the shim-map cache. Unlike
 // secondaryExecutableError, this can tell the user *which* installed
-// versions actually provide the executable so they can switch to one.
-func notAvailableInVersionError(shimName, runtimeName, displayName, activeVersion string, providingVersions []string) error {
-	ui.Error("'%s' is not available in %s %s", shimName, displayName, activeVersion)
+// versions actually provide the executable, and how to switch to one given
+// what set the active version: switching the global version does nothing
+// while a project file pins another.
+func notAvailableInVersionError(shimName string, args []string, runtimeName, displayName string, res config.Resolution, providingVersions []string) error {
+	ui.Error("'%s' is not available in %s %s", shimName, displayName, res.Version)
+	ui.Info("Set by: %s", sourceLabel(res.Source))
 
-	// "Available in: Python 3.9.9, Python 3.10.0"
-	labeled := make([]string, len(providingVersions))
-	for i, v := range providingVersions {
+	candidates := slices.Clone(providingVersions)
+	slices.SortFunc(candidates, func(a, b string) int { return versionpkg.Compare(b, a) })
+
+	// "Available in: Python 3.10.0, Python 3.9.9"
+	labeled := make([]string, len(candidates))
+	for i, v := range candidates {
 		labeled[i] = fmt.Sprintf("%s %s", displayName, v)
 	}
 	ui.Info("Available in: %s", strings.Join(labeled, ", "))
+	ui.Info("To use it with %s %s, install the package that provides it", displayName, res.Version)
+	printHints(switchHints(commandLine(shimName, args), runtimeName, displayName, res,
+		candidates, globalVersion(runtimeName), "a version that has it"), true)
 
-	if len(providingVersions) == 1 {
-		ui.Info("Switch with: dtvem global %s %s", runtimeName, providingVersions[0])
-	} else {
-		ui.Info("Switch with 'dtvem global %s <version>' or set a local version.", runtimeName)
-	}
-
-	return fmt.Errorf("%s not available in %s %s", shimName, displayName, activeVersion)
+	return fmt.Errorf("%s not available in %s %s", shimName, displayName, res.Version)
 }
 
 // versionProvides reports whether version is in the providing-versions list.
@@ -391,13 +450,10 @@ func versionProvides(providingVersions []string, version string) bool {
 	return false
 }
 
-// executeCommand executes a command with the given arguments and provider environment
-func executeCommand(execPath string, args []string, providerEnv map[string]string) error {
+// executeCommand executes a command with the given arguments and environment
+func executeCommand(execPath string, args []string, env []string) error {
 	// Build full args (executable name + arguments)
 	fullArgs := append([]string{execPath}, args...)
-
-	// Get current environment and apply provider overrides
-	env := mergeEnvironment(os.Environ(), providerEnv)
 
 	// On Unix systems, use Exec to replace the current process
 	// On Windows, Exec is not available, so we use StartProcess
@@ -428,12 +484,9 @@ func executeCommand(execPath string, args []string, providerEnv map[string]strin
 }
 
 // executeCommandWithWait executes a command and waits for it to complete, returning the exit code
-func executeCommandWithWait(execPath string, args []string, providerEnv map[string]string) int {
+func executeCommandWithWait(execPath string, args []string, env []string) int {
 	// Build full args (executable name + arguments)
 	fullArgs := append([]string{execPath}, args...)
-
-	// Get current environment and apply provider overrides
-	env := mergeEnvironment(os.Environ(), providerEnv)
 
 	// Use exec.Command to run the command and wait for completion
 	cmd := &exec.Cmd{
