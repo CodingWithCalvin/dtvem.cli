@@ -32,13 +32,7 @@ var ErrSecondaryExecutableNotFound = fmt.Errorf("secondary executable not found"
 // not fall back to runtimeExePath — doing so silently runs the runtime
 // binary as if it were the requested command.
 func FindSecondaryExecutable(runtimeExePath, name string) (string, error) {
-	dir := filepath.Dir(runtimeExePath)
-
-	searchDirs := []string{
-		dir,
-		filepath.Join(dir, "Scripts"),
-		filepath.Join(dir, "..", "Scripts"),
-	}
+	searchDirs := executableSearchDirs(runtimeExePath)
 
 	if runtime.GOOS == constants.OSWindows {
 		for _, searchDir := range searchDirs {
@@ -60,4 +54,32 @@ func FindSecondaryExecutable(runtimeExePath, name string) (string, error) {
 	}
 
 	return "", fmt.Errorf("%w: %s", ErrSecondaryExecutableNotFound, name)
+}
+
+// ExecutableDirs returns the directories of a runtime install that hold its
+// executables, in the order FindSecondaryExecutable searches them, leaving
+// out any that do not exist. runtimeExePath is the absolute path to the
+// primary runtime executable. Put first on PATH, they make a process and
+// everything it starts run that install's executables instead of shims.
+func ExecutableDirs(runtimeExePath string) []string {
+	var dirs []string
+	for _, dir := range executableSearchDirs(runtimeExePath) {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			dirs = append(dirs, filepath.Clean(dir))
+		}
+	}
+	return dirs
+}
+
+// executableSearchDirs returns the directories that may hold a runtime
+// install's executables: the primary executable's own directory, a Scripts
+// subdirectory (Python on Windows), and a parent-level Scripts directory
+// (alternate Python layout).
+func executableSearchDirs(runtimeExePath string) []string {
+	dir := filepath.Dir(runtimeExePath)
+	return []string{
+		dir,
+		filepath.Join(dir, "Scripts"),
+		filepath.Join(dir, "..", "Scripts"),
+	}
 }

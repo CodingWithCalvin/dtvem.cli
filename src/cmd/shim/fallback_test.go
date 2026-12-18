@@ -38,6 +38,9 @@ const (
 	exitTooManyHops = 99
 
 	fakeRealReached = "fake real executable reached"
+	// fakeRealArgsPrefix starts the line on which the fake real executable
+	// prints the arguments it received.
+	fakeRealArgsPrefix = "fake real executable args: "
 )
 
 func TestMain(m *testing.M) {
@@ -64,6 +67,7 @@ func TestMain(m *testing.M) {
 // returns its exit code.
 func runFakeRealExe() int {
 	fmt.Printf("fallback marker names this executable: %v\n", path.SameFile(os.Getenv(fallbackEnvVar), selfPath()))
+	fmt.Printf("%s%q\n", fakeRealArgsPrefix, os.Args[1:])
 
 	if os.Getenv(envSpawnAgain) != "" {
 		_ = os.Unsetenv(envSpawnAgain)
@@ -126,15 +130,23 @@ func installTestBinary(t *testing.T, dir, name string) string {
 // fallback. It returns the combined output and the exit code.
 func runShimProcess(t *testing.T, shim string, pathDirs []string, extraEnv ...string) (string, int) {
 	t.Helper()
+	env := append([]string{"DTVEM_ROOT=" + filepath.Join(t.TempDir(), "empty-root")}, extraEnv...)
+	return runShimCommand(t, shim, t.TempDir(), nil, pathDirs, env...)
+}
+
+// runShimCommand runs shim with args in dir, with PATH set to pathDirs and
+// the variables in extraEnv added to the test environment. It returns the
+// combined output and the exit code.
+func runShimCommand(t *testing.T, shim, dir string, args, pathDirs []string, extraEnv ...string) (string, int) {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, shim)
-	cmd.Dir = t.TempDir()
+	cmd := exec.CommandContext(ctx, shim, args...)
+	cmd.Dir = dir
 	cmd.Env = append(shimTestEnv(),
 		"PATH="+strings.Join(pathDirs, string(os.PathListSeparator)),
-		"DTVEM_ROOT="+filepath.Join(t.TempDir(), "empty-root"),
 		envRunAsShim+"=1",
 	)
 	cmd.Env = append(cmd.Env, extraEnv...)

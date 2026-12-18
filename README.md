@@ -101,6 +101,17 @@ dtvem list python                       # the Build column shows which build eac
 
 python.org ships no Windows binaries for security-only releases (3.12.11 onward, for example), so those versions have no signed build. dtvem says so and names the nearest version that has one, rather than installing an unsigned build. A signed build can therefore lack security fixes that newer releases on the same line carry, and dtvem warns when it does.
 
+### ⏭️ Running One Command With Another Version
+
+When a project's version file asks for a version you don't have installed, dtvem names the file, gives the `dtvem install` command, and suggests an installed version. To run a single command with another version without editing the file, add one of these flags to the command itself:
+
+```bash
+npm run start --dtvem-version-override   # use your global version
+node app.js --dtvem-version=20.11.0       # use a specific installed version (20 picks the newest 20.x)
+```
+
+The shim removes the flag before running the command. Anything that command starts, such as the `node` behind `npm run start`, uses the same version.
+
 ## 📚 Documentation
 
 | Topic | Description |
