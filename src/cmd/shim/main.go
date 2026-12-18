@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -18,7 +17,6 @@ import (
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/runtime"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/shim"
 	"github.com/CodingWithCalvin/dtvem.cli/src/internal/ui"
-	versionpkg "github.com/CodingWithCalvin/dtvem.cli/src/internal/version"
 
 	// Import runtime providers to register them
 	_ "github.com/CodingWithCalvin/dtvem.cli/src/runtimes/node"
@@ -200,25 +198,14 @@ func resolveVersion(shimName string, args []string, runtimeName, displayName str
 	// use. Running another version in its place would hide that the
 	// project's pin is not being honored, so the user is told how to pick
 	// one instead.
-	ui.Error("%v", err)
-	var fileErr *config.VersionFileError
-	if errors.As(err, &fileErr) {
-		printHints(switchHints(commandLine(shimName, args), runtimeName, displayName,
-			config.Resolution{Source: fileErr.Path}, config.InstalledVersions(runtimeName),
-			globalVersion(runtimeName), "an installed version"), false)
-	}
+	shim.ReportResolveError(shim.CommandLine(shimName, args), runtimeName, displayName, err)
 	return res, fmt.Errorf("could not resolve the %s version", displayName)
 }
 
-// notInstalledError reports that the version res selects is not installed:
-// what set it, how to install it, and how to run the command with an
-// installed version instead.
+// notInstalledError reports that the version res selects is not installed
+// (see shim.ReportNotInstalled).
 func notInstalledError(shimName string, args []string, runtimeName, displayName string, res config.Resolution) error {
-	ui.Error("%s %s is not installed", displayName, res.Version)
-	ui.Info("Set by: %s", sourceLabel(res.Source))
-	ui.Info("To install it, run: dtvem install %s %s", runtimeName, res.Version)
-	printHints(switchHints(commandLine(shimName, args), runtimeName, displayName, res,
-		config.InstalledVersions(runtimeName), globalVersion(runtimeName), "an installed version"), true)
+	shim.ReportNotInstalled(shim.CommandLine(shimName, args), runtimeName, displayName, res)
 	return fmt.Errorf("version not installed")
 }
 
@@ -415,28 +402,11 @@ func secondaryExecutableError(shimName, displayName, version string) error {
 }
 
 // notAvailableInVersionError formats a richer error using the providing-
-// versions data recorded in the shim-map cache. Unlike
-// secondaryExecutableError, this can tell the user *which* installed
-// versions actually provide the executable, and how to switch to one given
-// what set the active version: switching the global version does nothing
-// while a project file pins another.
+// versions data recorded in the shim-map cache (see
+// shim.ReportNotAvailable). Unlike secondaryExecutableError, this can tell
+// the user *which* installed versions actually provide the executable.
 func notAvailableInVersionError(shimName string, args []string, runtimeName, displayName string, res config.Resolution, providingVersions []string) error {
-	ui.Error("'%s' is not available in %s %s", shimName, displayName, res.Version)
-	ui.Info("Set by: %s", sourceLabel(res.Source))
-
-	candidates := slices.Clone(providingVersions)
-	slices.SortFunc(candidates, func(a, b string) int { return versionpkg.Compare(b, a) })
-
-	// "Available in: Python 3.10.0, Python 3.9.9"
-	labeled := make([]string, len(candidates))
-	for i, v := range candidates {
-		labeled[i] = fmt.Sprintf("%s %s", displayName, v)
-	}
-	ui.Info("Available in: %s", strings.Join(labeled, ", "))
-	ui.Info("To use it with %s %s, install the package that provides it", displayName, res.Version)
-	printHints(switchHints(commandLine(shimName, args), runtimeName, displayName, res,
-		candidates, globalVersion(runtimeName), "a version that has it"), true)
-
+	shim.ReportNotAvailable(shimName, shim.CommandLine(shimName, args), runtimeName, displayName, res, providingVersions)
 	return fmt.Errorf("%s not available in %s %s", shimName, displayName, res.Version)
 }
 

@@ -144,8 +144,8 @@ func TestResolveOverride_Version(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolveOverride(%q) error: %v", tt.raw, err)
 		}
-		if res.Version != tt.want || res.Source != versionFlag {
-			t.Errorf("resolveOverride(%q) = %+v, want %s from %s", tt.raw, res, tt.want, versionFlag)
+		if res.Version != tt.want || res.Source != shim.VersionFlag {
+			t.Errorf("resolveOverride(%q) = %+v, want %s from %s", tt.raw, res, tt.want, shim.VersionFlag)
 		}
 	}
 }
@@ -155,120 +155,6 @@ func TestResolveOverride_UnsupportedVersion(t *testing.T) {
 
 	if _, err := resolveOverride("node", "Node.js", override{version: "lts/*"}); err == nil {
 		t.Error("resolveOverride() accepted lts/*")
-	}
-}
-
-func TestSwitchHints(t *testing.T) {
-	useTestRoot(t)
-	nodeVersion := filepath.Join("proj", ".node-version")
-	pyvenv := filepath.Join("proj", ".venv", "pyvenv.cfg")
-	installed := []string{"22.12.0", "20.11.0", "18.19.0"}
-
-	tests := []struct {
-		name       string
-		source     string
-		candidates []string
-		global     string
-		want       []string
-	}{
-		{
-			name:       "version file with the global version installed",
-			source:     nodeVersion,
-			candidates: installed,
-			global:     "20.11.0",
-			want: []string{
-				"change " + nodeVersion + " to an installed version, such as 20.11.0",
-				"run it with your global version, Node.js 20.11.0: npm run start --dtvem-version-override",
-			},
-		},
-		{
-			name:       "version file with no global version",
-			source:     nodeVersion,
-			candidates: installed,
-			want: []string{
-				"change " + nodeVersion + " to an installed version, such as 22.12.0",
-				"run it with Node.js 22.12.0: npm run start --dtvem-version=22.12.0",
-			},
-		},
-		{
-			name:       "version file with the global version not installed",
-			source:     nodeVersion,
-			candidates: installed,
-			global:     "23.0.0",
-			want: []string{
-				"change " + nodeVersion + " to an installed version, such as 22.12.0",
-				"run it with Node.js 22.12.0: npm run start --dtvem-version=22.12.0",
-			},
-		},
-		{
-			name:       "virtual environment",
-			source:     pyvenv,
-			candidates: installed,
-			global:     "20.11.0",
-			want: []string{
-				"recreate " + filepath.Dir(pyvenv) + " with an installed version, such as Node.js 20.11.0",
-				"run it with your global version, Node.js 20.11.0: npm run start --dtvem-version-override",
-			},
-		},
-		{
-			name:       "global config",
-			source:     config.GlobalConfigPath(),
-			candidates: installed,
-			global:     "23.0.0",
-			want:       []string{"switch the global version to an installed version: dtvem global node 22.12.0"},
-		},
-		{
-			name:       "version flag",
-			source:     versionFlag,
-			candidates: installed,
-			global:     "20.11.0",
-			want:       []string{"pass an installed version instead: npm run start --dtvem-version=20.11.0"},
-		},
-		{
-			name:   "nothing installed",
-			source: nodeVersion,
-			global: "20.11.0",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			res := config.Resolution{Version: "23.0.0", Source: tt.source}
-			got := switchHints("npm run start", "node", "Node.js", res, tt.candidates, tt.global, "an installed version")
-			if !slices.Equal(got, tt.want) {
-				t.Errorf("switchHints() =\n%q\nwant\n%q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestSourceLabel(t *testing.T) {
-	useTestRoot(t)
-
-	if got := sourceLabel(config.GlobalConfigPath()); !strings.HasSuffix(got, "(the global version)") {
-		t.Errorf("sourceLabel(global config) = %q, want it marked as the global version", got)
-	}
-	file := filepath.Join("proj", ".nvmrc")
-	if got := sourceLabel(file); got != file {
-		t.Errorf("sourceLabel(%q) = %q, want it unchanged", file, got)
-	}
-}
-
-func TestCommandLine(t *testing.T) {
-	tests := []struct {
-		args []string
-		want string
-	}{
-		{args: nil, want: "npm"},
-		{args: []string{"run", "start"}, want: "npm run start"},
-		{args: []string{"run", "my script"}, want: `npm run "my script"`},
-		{args: []string{""}, want: `npm ""`},
-		{args: []string{`say "hi"`}, want: `npm "say \"hi\""`},
-	}
-	for _, tt := range tests {
-		if got := commandLine("npm", tt.args); got != tt.want {
-			t.Errorf("commandLine(%q) = %s, want %s", tt.args, got, tt.want)
-		}
 	}
 }
 
