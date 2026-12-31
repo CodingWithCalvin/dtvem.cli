@@ -20238,6 +20238,33 @@
         "sha256_source": "upstream"
       }
     },
+    "27.0.0-alpha.0.6.0": {
+      "darwin-arm64": {
+        "url": "https://builds.dtvem.io/node/27.0.0-alpha.0.6.0/darwin-arm64.tar.gz",
+        "sha256": "a5d2b7b6f9ed6ffe455ed61cfd608fda3700b9eab8bab6bad9372244c10e064b",
+        "sha256_source": "upstream"
+      },
+      "linux-amd64": {
+        "url": "https://builds.dtvem.io/node/27.0.0-alpha.0.6.0/linux-amd64.tar.gz",
+        "sha256": "d00ee0ba6b743f90e5e5f00a004fd53a124a2aa7ee3d97bd41601c6888f98145",
+        "sha256_source": "upstream"
+      },
+      "linux-arm64": {
+        "url": "https://builds.dtvem.io/node/27.0.0-alpha.0.6.0/linux-arm64.tar.gz",
+        "sha256": "b63938ee3ee98fb46342fe72c4f1d9016b9e8af240655a66646e24bc47217a3a",
+        "sha256_source": "upstream"
+      },
+      "windows-amd64": {
+        "url": "https://builds.dtvem.io/node/27.0.0-alpha.0.6.0/windows-amd64.zip",
+        "sha256": "aca880e4f5672fe7044201e4b769b154f0c4d20923e8977578786980e04e2077",
+        "sha256_source": "upstream"
+      },
+      "windows-arm64": {
+        "url": "https://builds.dtvem.io/node/27.0.0-alpha.0.6.0/windows-arm64.zip",
+        "sha256": "0f43205711a0816e80ec26f36635cc98d292982b7e86d158e6e3dfa3ca73b5cc",
+        "sha256_source": "upstream"
+      }
+    },
     "4.0.0": {
       "darwin-amd64": {
         "url": "https://builds.dtvem.io/node/4.0.0/darwin-amd64.tar.gz",
